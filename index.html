@@ -2,14 +2,15 @@
 <html lang="en">
 <head>
 
-  <meta http-equiv="Content-Security-Policy" content="
+<meta http-equiv="Content-Security-Policy" content="
   default-src 'self';
-  script-src 'self';
+  script-src 'self' https://www.youtube.com https://s.ytimg.com;
   style-src 'self' 'unsafe-inline';
   img-src 'self' data: file: https: http:;
   media-src 'self' data: file: https: http: blob:;
   connect-src 'self' https: http: ws: wss:;
   font-src 'self';
+  frame-src https://www.youtube.com https://www.youtube-nocookie.com;
 ">
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -244,15 +245,20 @@
 </div>
 
 
-    <div id="streamModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; border-radius: 3px; background: rgba(0,0,0,0.8); border-radius: 3px; justify-content: center; align-items: center; z-index: 9999;">
+  <div id="streamModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; border-radius: 3px; background: rgba(0,0,0,0.8); border-radius: 3px; justify-content: center; align-items: center; z-index: 9999;">
   <div style="background: #111111; padding: 20px; border-radius: 3px; width: 90%; max-width: 400px; color: white;  border: 3px solid var(--primary-color);
     border-radius: 3px;-webkit-app-region: no-drag;">
     <h3 style="margin-top: 0; color: var(--primary-color);">Add Radio / Video Streams</h3>
-    <label>Stream URL (.mp3, .aac, .pls, .m3u, .m3u8, etc.):</label>
+    <div style="background: #1a1a1a; border: 1px solid var(--primary-color); border-radius: 5px; padding: 8px 10px; margin: 6px 0 12px 0; font-size: 12px; color: #ccc; line-height: 1.4;">
+      <strong style="color: var(--primary-color);">ⓘ YouTube links</strong><br>
+      YouTube plays through its own embedded player, so the equalizer, media controls, normalization and the visualizer don't work on it, because YouTube doesn't let apps access that audio.
+    </div>
+    <label>Stream URL (.mp3, .aac, .pls, .m3u, .m3u8 etc..):</label>
     <input type="text" id="streamUrlInput" style="width: 100%; padding: 10px; margin: 10px 0; background: #111111; border: none; border-radius: 5px; color: white;" placeholder="https://example.com/stream.mp3" />
     <label>Station Name (optional):</label>
     <input type="text" id="streamNameInput" style="width: 100%; padding: 10px; margin: 10px 0; background: #111111; border: none; border-radius: 5px; color: white;" placeholder="My Favorite Station" />
     <label>Artwork / Cover URL (optional):</label>
+    
     <input type="text" id="streamArtworkInput" 
        style="width: 100%; padding: 10px; margin: 10px 0; background: #111111; border: none; border-radius: 5px; color: white;" 
        placeholder="Url or Local Path" />
@@ -468,9 +474,30 @@
       <span id="duration">0:00</span>
     
     </div>
+    <button id="vidSearchBtn" title="Search songs" aria-label="Search songs">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="7"></circle>
+        <line x1="16.5" y1="16.5" x2="22" y2="22"></line>
+      </svg>
+    </button>
+    <div id="vidSearchWrap">
+      <input type="text" id="vidSearchInput" placeholder="Find song..." autocomplete="off" spellcheck="false" />
+      <button id="vidSearchClear" title="Clear">×</button>
+      <ul id="vidSearchResults"></ul>
+    </div>
+
+      <div id="vidQuickBtns">
+        <button id="vqLibrary" title="Library / Recent Folders">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+      </button>
+      <button id="vqNotify" title="Notifications"><img id="vqNotifyImg" height="15" /></button>
+      <button id="vqGif" title="Canvas Mode"><img id="vqGifImg" height="16" /></button>
+      <button id="vqRainbow" title="Neon Mode (Requires Visualizer)"><img id="vqRainbowImg" height="18" /></button>
+    </div>
    <div id="visualizerWrapper">
   <img id="visualizerBgGif">
   <video id="visualizerVideo"></video>
+  <div id="ytPlayerHost"><div id="ytPlayerMount"></div></div>
   <canvas id="visualizer"></canvas>
    <button id="popoutVideoBtn" style="background:none; border:none; cursor:pointer; margin-left:6px;" title="Pop out video only">
   <img src="build/pop-out.svg" height="12" alt="Popout" style="filter: invert(1);" />

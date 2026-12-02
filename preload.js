@@ -53,6 +53,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   windowDragStart: (p) => ipcRenderer.send('win-drag-start', p),
   windowDragMove:  (p) => ipcRenderer.send('win-drag-move', p),
   windowDragEnd:   ()  => ipcRenderer.send('win-drag-end'),
+  ytExpandPlaylist: (url, extraArgs) => ipcRenderer.invoke('yt-expand-playlist', url, extraArgs),
+  toggleMaximize: () => ipcRenderer.send('toggle-maximize'),
+  trayState: (s) => ipcRenderer.send('tray-state', s),
+  onTrayCommand: (cb) => ipcRenderer.on('tray-command', (_, cmd) => cb(cmd)),
+  ytdlpPlaylistIds: (url, args) => ipcRenderer.invoke('ytdlp-playlist-ids', url, args),
   onRemoteRequestedFolder: (callback) => {
   const listener = (event, folderPath) => callback(folderPath);
   ipcRenderer.on('remote-requested-folder', listener);

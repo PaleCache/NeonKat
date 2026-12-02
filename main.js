@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, nativeImage } = require('electron');
+const { app, session, BrowserWindow, ipcMain, dialog, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs').promises;
 const fsSync = require('fs');
@@ -13,7 +13,7 @@ let autoUpdateEnabled = false;
 let lastOverlayOpacity = 1;
 const { execFile } = require('child_process');
 const mediaServerModule = require('./mediaServer');
-
+let targetSize = { width: 441, height: 743 };
 
 
 
@@ -37,6 +37,57 @@ const { Notification } = require('electron');
 let tray = null;
 let mainWindow = null;
 
+let playerState = { playing: false, repeat: false, shuffle: false, title: '' };
+
+const sendCmd = (cmd) => mainWindow?.webContents.send('tray-command', cmd);
+
+let menuIcon = null;
+function getMenuIcon() {
+  if (!menuIcon) {
+    menuIcon = nativeImage
+      .createFromPath(path.join(__dirname, 'build', 'kat.png'))
+      .resize({ width: 16, height: 16 });
+  }
+  return menuIcon;
+}
+
+function truncate(str, max = 60) {
+  if (!str) return '';
+  const chars = [...str];
+  return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : str;
+}
+
+function buildTrayMenu() {
+  return Menu.buildFromTemplate([
+    {
+      label: `NeonKat v${app.getVersion()} alpha`,
+      icon: getMenuIcon(),
+      click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } }
+    },
+    { type: 'separator' },
+    { label: playerState.playing ? 'Pause' : 'Play', click: () => sendCmd('playpause') },
+    { label: 'Previous', click: () => sendCmd('prev') },
+    { label: 'Next', click: () => sendCmd('next') },
+    { type: 'separator' },
+    { label: 'Repeat', type: 'checkbox', checked: playerState.repeat, click: () => sendCmd('repeat') },
+    { label: 'Shuffle', type: 'checkbox', checked: playerState.shuffle, click: () => sendCmd('shuffle') },
+    { type: 'separator' },
+    { label: 'Show App', click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } } },
+    { label: 'Quit', click: () => { app.isQuiting = true; app.quit(); } },
+  ]);
+}
+
+ipcMain.on('tray-state', (_, state) => {
+  const next = { ...playerState, ...state };
+  if (JSON.stringify(next) === JSON.stringify(playerState)) return;
+  playerState = next;
+  if (tray) {
+    tray.setContextMenu(buildTrayMenu());
+    const base = `NeonKat v${app.getVersion()} alpha`;
+    tray.setToolTip(playerState.title ? `${base}\n${truncate(playerState.title)}` : base);
+  }
+});
+
 if (process.platform === 'win32') {
   app.setAppUserModelId("NeonKat");
 }
@@ -48,6 +99,8 @@ function getFfprobePath() {
 }
 
 let winDrag = null;
+
+
 ipcMain.on('win-drag-start', (e, p) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   if (win) winDrag = { win, mx: p.x, my: p.y, b: win.getBounds() };
@@ -187,6 +240,22 @@ function createWindow() {
 
 mediaServerModule.setMainWindow(mainWindow);
 
+const openInBrowser = (url) => {
+  if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+};
+
+mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+  openInBrowser(url);
+  return { action: 'deny' };
+});
+
+
+mainWindow.webContents.on('will-navigate', (e, url) => {
+  if (url !== mainWindow.webContents.getURL()) {
+    e.preventDefault();
+    openInBrowser(url);
+    }
+  });
 
 mainWindow.webContents.on('context-menu', (event, params) => {
   if (!params.isEditable) return;
@@ -388,6 +457,12 @@ async function downloadSingleSoundCloud(url, downloadFolder, sendProgress = () =
   return outPath;
 }
 
+ipcMain.on('toggle-maximize', (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win) return;
+  win.isMaximized() ? win.unmaximize() : win.maximize();
+});
+
 ipcMain.handle('load-folder-direct', async (event, folderPath) => {
   if (!folderPath || typeof folderPath !== 'string') {
     console.error('load-folder-direct called with invalid path:', folderPath);
@@ -428,12 +503,29 @@ ipcMain.handle('load-folder-direct', async (event, folderPath) => {
   }
 });
 
+
+
 ipcMain.on('set-resizable', (event, value) => {
-  if (mainWindow) {
-    mainWindow.setResizable(value);
+  if (!mainWindow) return;
+  mainWindow.setResizable(value);
+  if (!value) {
+    setTimeout(() => {
+      if (mainWindow) mainWindow.setSize(targetSize.width, targetSize.height, false);
+    }, 150);
   }
 });
 
+mainWindow.on('leave-full-screen', restoreSize);
+mainWindow.on('unmaximize', restoreSize);
+mainWindow.on('restore', restoreSize);
+
+mainWindow.on('show', () => {
+  if (mainWindow.isMaximized() || mainWindow.isFullScreen()) return;
+  const [w, h] = mainWindow.getSize();
+  if (w !== targetSize.width || h !== targetSize.height) {
+    mainWindow.setSize(targetSize.width, targetSize.height, false);
+  }
+});
 
 ipcMain.handle('download-youtube', async (event, { 
   url, 
@@ -809,8 +901,42 @@ ipcMain.on('open-external', (event, url) => {
   return { success: true, folderPath: result.filePaths[0] };
 });
 
-  ipcMain.on('set-mini-mode', (event, isMini) => {
+ipcMain.handle('ytdlp-playlist-ids', (_e, url, extraYtdlpArgs = '') => new Promise((resolve) => {
+  const extra = parseExtraArgs(extraYtdlpArgs);
+  const p = spawn('yt-dlp', [
+    '--flat-playlist',
+    '--print', '%(id)s|%(title)s',
+    '--no-warnings',
+    ...extra,
+    url
+  ], { windowsHide: true });
+
+  let out = '', err = '';
+  p.stdout.on('data', d => out += d);
+  p.stderr.on('data', d => err += d);
+  p.on('error', e => resolve({ success: false, message: e.message }));
+  p.on('close', code => {
+    const seen = new Set();
+    const items = out.split(/\r?\n/).filter(Boolean).map(l => {
+      const i = l.indexOf('|');
+      return { id: l.slice(0, i).trim(), title: l.slice(i + 1).trim() };
+    }).filter(x => {
+      if (!/^[\w-]{11}$/.test(x.id)) return false;
+      if (/^\[(private|deleted) video\]$/i.test(x.title)) return false;
+      if (x.title === '' || x.title === 'NA') return false;
+      if (seen.has(x.id)) return false;   
+      seen.add(x.id);
+      return true;
+    });
+    resolve(items.length
+      ? { success: true, items }
+      : { success: false, message: err.trim() || `yt-dlp exit code ${code}` });
+  });
+}));
+
+ipcMain.on('set-mini-mode', (event, isMini) => {
   const window = BrowserWindow.fromWebContents(event.sender);
+  targetSize = isMini ? { width: 260, height: 290 } : { width: 441, height: 743 };
   if (isMini) {
     window.setBounds({ width: 260, height: 290 });
     window.setAlwaysOnTop(true, 'screen-saver');
@@ -821,6 +947,7 @@ ipcMain.on('open-external', (event, url) => {
 });
 
 ipcMain.on('resize-window', (event, width, height) => {
+  targetSize = { width, height };
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win) return;
 
@@ -841,7 +968,6 @@ ipcMain.on('Always-Top', (event, isit) => {
 });
 
   mainWindow.loadFile('index.html');
-
   mainWindow.on('close', (event) => {
     if (!app.isQuiting) {
       event.preventDefault();
@@ -849,8 +975,22 @@ ipcMain.on('Always-Top', (event, isit) => {
     }
   });
 }
+const ytFilter = { urls: ['https://*.youtube.com/*', 'https://*.youtube-nocookie.com/*', 'https://*.googlevideo.com/*', 'https://*.ytimg.com/*'] };
+const YT_REFERER = 'https://com.palecache.NeonKat'; 
 
 app.whenReady().then(() => {
+  session.defaultSession.webRequest.onBeforeSendHeaders(ytFilter, (details, cb) => {
+    details.requestHeaders['Referer'] = YT_REFERER;
+    cb({ requestHeaders: details.requestHeaders });
+  });
+
+session.defaultSession.webRequest.onHeadersReceived(ytFilter, (details, cb) => {
+  const headers = details.responseHeaders;
+  for (const k of Object.keys(headers)) {
+    if (k.toLowerCase() === 'set-cookie') delete headers[k];
+  }
+  cb({ responseHeaders: headers });
+});
  if (overlaySettings.enabled) createOverlayWindow();
  if (autoUpdateEnabled) {
     startPeriodicUpdateChecks();
@@ -860,24 +1000,8 @@ app.whenReady().then(() => {
   const trayIcon = nativeImage.createFromPath(iconPath);
   tray = new Tray(trayIcon);
 
-  const contextMenu = Menu.buildFromTemplate([
-    {
-      label: 'Show App',
-      click: () => {
-        if (mainWindow) mainWindow.show();
-      },
-    },
-    {
-      label: 'Quit',
-      click: () => {
-        app.isQuiting = true;
-        app.quit();
-      },
-    },
-  ]);
-
-  tray.setToolTip('NeonKat');
-  tray.setContextMenu(contextMenu);
+  tray.setContextMenu(buildTrayMenu());
+  tray.setToolTip(`NeonKat v${app.getVersion()} alpha`);
 
   tray.on('click', () => {
     if (mainWindow.isVisible()) {
@@ -1343,5 +1467,20 @@ ipcMain.on('overlay-drag-end', (e) => {
   overlaySettings.x = x; overlaySettings.y = y;
   saveOverlaySettings();
 });
+
+
+
+const restoreSize = () => {
+  if (!mainWindow || mainWindow.isMaximized() || mainWindow.isFullScreen()) return;
+  setTimeout(() => {
+    if (!mainWindow) return;
+    const wasResizable = mainWindow.isResizable();
+    mainWindow.setResizable(true); 
+    mainWindow.setSize(targetSize.width, targetSize.height, false);
+    mainWindow.setResizable(wasResizable);
+  }, 150);
+};
+
+
 
 app.on('before-quit', destroyOverlayWindow);
